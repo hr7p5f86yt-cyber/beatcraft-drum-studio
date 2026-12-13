@@ -24,7 +24,7 @@ python3 build.py        # → index.html
 テスト(Node と Playwright が必要):
 
 ```
-node test/model.test.js && node test/sim.test.js && node test/ts.test.js && node test/expr.test.js
+node test/model.test.js && node test/sim.test.js && node test/ts.test.js && node test/expr.test.js && node test/render.test.js
 node test/make-wavs.js
 node test/e2e.js index.html
 ```

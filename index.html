@@ -88,7 +88,7 @@ body.has-dock .toast{bottom:200px}
 </head>
 <body>
 <header class="no-print">
-  <h1>🥁 BeatCraft Drum Studio <span class="badge">v8.17.1</span></h1>
+  <h1>🥁 BeatCraft Drum Studio <span class="badge">v8.18.0</span></h1>
   <div class="group">
     <button id="advBtn" title="細かい操作パネルを開く/閉じる">⚙ 詳細</button><button id="overwriteBtn" title="今の題名のまま、保存済みの楽譜に上書きします(まだ保存していなければ保存画面が開きます)">💾 上書き</button><button id="saveBtn">💾 保存</button><button id="loadBtn">📂 開く</button>
     <button id="testBtn" class="small" title="自己テスト">🧪 テスト</button>
@@ -453,6 +453,13 @@ function decomposeGap(t, gap, beat) {
 /* events: fillRests の出力。拍の中で連続する旗付き音符を連桁でつなぐ。戻り値: [[event,...], ...] */
 function beamGroups(events, beat, ticks) {
   const wide = ticks && ticks % 96 === 0 && beat === 48;                 // 4/4・2/4: 8分音符は2拍ぶんまとめて連桁にする(ふつうの譜面の書き方)
+  // ただし、その2拍の中に16分音符や3連符が混じるときは、拍ごとに分ける(16分が入ると2拍をまたぐ連桁は読みにくい)
+  const plainHalf = {};
+  if (wide) for (const e of events) {
+    if (e.rest) continue;
+    const h = Math.floor(e.t / 96), plain = e.d === 24 && !e.tup;
+    plainHalf[h] = (plainHalf[h] === undefined ? true : plainHalf[h]) && plain;
+  }
   const groups = []; let cur = [];
   const flush = () => { if (cur.length >= 2) groups.push(cur); cur = []; };
   for (const e of events) {
@@ -462,7 +469,7 @@ function beamGroups(events, beat, ticks) {
       const last = cur[cur.length - 1];
       const adjacent = last.t + last.d === e.t;
       const sameBeat = Math.floor(last.t / beat) === Math.floor(e.t / beat);
-      const sameHalf = wide && last.d >= 24 && e.d >= 24 && !last.tup && !e.tup && Math.floor(last.t / 96) === Math.floor(e.t / 96);
+      const sameHalf = wide && last.d >= 24 && e.d >= 24 && !last.tup && !e.tup && Math.floor(last.t / 96) === Math.floor(e.t / 96) && plainHalf[Math.floor(e.t / 96)] !== false;
       const connect = e.bm === "break" ? false : e.bm === "join" ? true : (sameBeat || sameHalf);     // 手動指定が優先
       if (!adjacent || !connect) flush();
     }
@@ -472,12 +479,30 @@ function beamGroups(events, beat, ticks) {
   return groups;
 }
 
-/* 3連符を3つずつの組にする(数字「3」の表示用) */
+/* 3連符を組にする(数字「3」の表示用)。
+ * 個数(3つ)ではなく長さで区切る: 8分3連(16)は1拍(48)、4分3連(32)は2拍(96)、16分3連(8)は半拍(24)で1組。
+ * 4分3連+8分3連(32+16)のように音価が混ざっても、1組の「3」になる。 */
 function tupletGroups(events) {
-  const groups = []; let cur = [];
-  for (const e of events) {
-    if (e.tup) { cur.push(e); if (cur.length === 3) { groups.push(cur); cur = []; } }
-    else { if (cur.length) groups.push(cur); cur = []; }
+  const groups = []; let cur = [], start = 0, unit = 0;
+  const unitOf = d => d >= 32 ? 96 : d >= 16 ? 48 : 24;
+  // 組の長さ: 最初の音から続く3連符の区切りがぴったり合う長さ。1拍(48)を優先し、16分3連で始まるときは半拍(24)を優先。
+  // (4分3連+8分3連の「スイング」は1拍ずつ、4分3連が3つなら2拍で1組)
+  const unitFrom = k => {
+    for (const u of events[k].d <= 8 ? [24, 48, 96] : [48, 24, 96]) {
+      if (u < events[k].d) continue;
+      let end = events[k].t;
+      for (let j = k; j < events.length && events[j].tup && events[j].t === end; j++) { end += events[j].d; if (end - events[k].t >= u) break; }
+      if (end - events[k].t === u) return u;
+    }
+    return unitOf(events[k].d);
+  };
+  for (let k = 0; k < events.length; k++) {
+    const e = events[k];
+    if (!e.tup) { if (cur.length) groups.push(cur); cur = []; continue; }
+    if (!cur.length) { start = e.t; unit = unitFrom(k); }
+    else if (e.t + e.d - start > unit) unit = [24, 48, 96].find(u => u >= e.t + e.d - start) || 96;   // 後から長い音が来たら組を広げる
+    cur.push(e);
+    if (e.t + e.d - start >= unit) { groups.push(cur); cur = []; }
   }
   if (cur.length) groups.push(cur);
   return groups;
@@ -969,7 +994,7 @@ const LAYOUT = {
   OVAL_RX: 5.4, OVAL_RY: 3.9, CROSS: 4.4,
   CLEF_W: 24, TS_W: 28, PAD_L: 12, PAD_R: 10, HEAD_OFF: 6,
   MIN_GAP_PX: 13, PPT_MIN: 1.05, PPT_MAX: 2.2,
-  RS_PAD: 12, RE_PAD: 9, DYN_DY: 48, HP_DY: 43
+  RS_PAD: 12, RE_PAD: 9, DYN_DY: 48, HP_DY: 43, PPT_EXTRA_MAX: 4
 };
 const f = n => Math.round(n * 10) / 10;
 
@@ -979,12 +1004,16 @@ function layoutScore(score) {
   const starts = measureStarts(score);
   const items = score.measures.map((m, idx) => {
     const info = tsInfo(m.ts);
-    const onsets = new Set();
-    for (const v of ["up", "down"]) for (const n of m[v]) onsets.add(n.t);
-    const arr = [...onsets].sort((a, b) => a - b); let minD = 48;
-    for (let k = 1; k < arr.length; k++) minD = Math.min(minD, arr[k] - arr[k - 1]);
-    const ppt = Math.min(L.PPT_MAX, Math.max(L.PPT_MIN, L.MIN_GAP_PX / minD));
-    return { idx, m, ticks: info.ticks, beat: info.beat, ppt, tw: info.ticks * ppt };
+    const ext = noteExtents(m), arr = Object.keys(ext).map(Number).sort((a, b) => a - b);
+    let minD = 48, need = 0;
+    for (let k = 1; k < arr.length; k++) {
+      const gap = arr[k] - arr[k - 1]; minD = Math.min(minD, gap);
+      const extra = ext[arr[k - 1]].r + ext[arr[k]].l;         // 括弧・装飾音・付点・ずらした符頭のぶん、間を広げる
+      if (extra > 0) need = Math.max(need, (L.MIN_GAP_PX + extra) / gap);
+    }
+    const ppt = Math.max(Math.min(L.PPT_MAX, Math.max(L.PPT_MIN, L.MIN_GAP_PX / minD)), Math.min(L.PPT_EXTRA_MAX, need));
+    const lead = ext[0] ? ext[0].l : 0;                          // 小節の頭の装飾音が小節線に重ならないように
+    return { idx, m, ticks: info.ticks, beat: info.beat, ppt, tw: info.ticks * ppt, lead };
   });
   for (let i = 0; i < items.length; i++) {                         // 複数小節休符: 先頭だけ描き、残りは幅0で隠す
     const n = multiRestRun(score, i); if (!n) continue;
@@ -997,7 +1026,7 @@ function layoutScore(score) {
     const showTs = it.idx === 0 || score.measures[it.idx - 1].ts !== it.m.ts;
     it.showTs = showTs;
     const first = row.length === 0;
-    const pre = (first ? L.CLEF_W : 0) + (showTs ? L.TS_W : 0) + L.PAD_L + (it.m.rs ? L.RS_PAD : 0);
+    const pre = (first ? L.CLEF_W : 0) + (showTs ? L.TS_W : 0) + L.PAD_L + (it.m.rs ? L.RS_PAD : 0) + it.lead;
     const w = pre + it.tw + L.PAD_R + (it.m.re ? L.RE_PAD : 0);
     if (!first && sum + w > rowW) { rows.push(row); row = []; sum = 0; }
     row.push(it); sum += w;
@@ -1009,13 +1038,13 @@ function layoutScore(score) {
     r.forEach((it, k) => {
       if (it.hidden) { it.pre = 0; it.fixed = 0; return; }
       it.first = k === 0;
-      it.pre = (it.first ? L.CLEF_W : 0) + (it.showTs ? L.TS_W : 0) + L.PAD_L + (it.m.rs ? L.RS_PAD : 0);
+      it.pre = (it.first ? L.CLEF_W : 0) + (it.showTs ? L.TS_W : 0) + L.PAD_L + (it.m.rs ? L.RS_PAD : 0) + it.lead;
       it.fixed = it.pre + L.PAD_R + (it.m.re ? L.RE_PAD : 0);
     });
     const fixed = r.reduce((a, it) => a + it.fixed, 0), tws = r.reduce((a, it) => a + it.tw, 0);
     const extra = rowW - fixed - tws;
     const last = ri === rows.length - 1;
-    const grow = Math.max(0, last ? Math.min(extra, tws * 0.6) : extra) / tws;
+    const grow = extra < 0 ? extra / tws : Math.max(0, last ? Math.min(extra, tws * 0.6) : extra) / tws;   // 1小節だけで幅を超えるときは縮めて収める
     let x = L.MARGIN;
     r.forEach(it => {
       if (it.hidden) { it.ppt = 0; it.tw = 0; }
@@ -1045,6 +1074,37 @@ function headSvg(cx, cy, inst, info) {
 }
 function headHalfWidth(inst) { return inst.head === "cross" ? LAYOUT.CROSS : LAYOUT.OVAL_RX; }
 
+/* 和音の中で2度(五線上で隣り合う位置)にある音は、重ならないように符幹の反対側へずらす(ふつうの譜面と同じ書き方)。
+ * 上向きの符幹: 下の音が左(ふつうの側)、上の音が右。下向き: 上の音が右(ふつうの側)、下の音が左。
+ * 戻り値: { 楽器キー: x方向のずれ(px) } */
+function chordHeadOffsets(keys, dirUp) {
+  const hs = keys.map(k => ({ k, h: INSTRUMENTS[k].h, hw: headHalfWidth(INSTRUMENTS[k]) }));
+  const hwMax = Math.max(...hs.map(o => o.hw)), out = {};
+  hs.sort((a, b) => dirUp ? b.h - a.h : a.h - b.h);              // 符幹の根元の側から順に見る
+  let prev = null;
+  for (const o of hs) {
+    o.flip = !!(prev && prev.h - o.h !== 0 && Math.abs(prev.h - o.h) === 1 && !prev.flip);
+    out[o.k] = o.flip ? (dirUp ? 1 : -1) * (hwMax + o.hw - 1.2) : 0;
+    prev = o;
+  }
+  return out;
+}
+
+/* 1小節の、音符の位置(tick)ごとに「符頭の外にはみ出す幅」(左 l / 右 r, px)を求める。音符の間隔を決めるのに使う */
+function noteExtents(m) {
+  const ext = {};
+  for (const voice of ["up", "down"]) for (const n of m[voice]) {
+    const x = ext[n.t] || (ext[n.t] = { l: 0, r: 0 });
+    const dxs = Object.values(chordHeadOffsets(n.i, voice === "up"));
+    let l = -Math.min(0, ...dxs), r = Math.max(0, ...dxs);           // ずらした符頭
+    if (n.fl || n.dr) l += 13 + (n.dr ? 8 : 0);                      // 装飾音(フラム/ドラッグ)
+    if (n.gh) { l += 7; r += 7; }                                    // ゴーストの括弧
+    if (durInfo(n.d, n.tup).dots) r += n.gh ? 9 : 7;                 // 付点
+    x.l = Math.max(x.l, l); x.r = Math.max(x.r, r);
+  }
+  return ext;
+}
+
 function flagSvg(x, y, dirUp, count) {
   let s = "";
   for (let k = 0; k < count; k++) {
@@ -1054,8 +1114,30 @@ function flagSvg(x, y, dirUp, count) {
   return s;
 }
 
-function restSvg(x, staffTop, voice, e) {
+/* 休符の描く範囲(重なりの判定用)。dy = 上下のずらし量(px, 下が正) */
+function restBox(x, staffTop, voice, e, dy) {
+  const S = LAYOUT.S, info = durInfo(e.d, e.tup), up = voice === "up", yc = staffTop + (up ? 1.4 : 2.9) * S + dy;
+  const x0 = x - 7, x1 = x + (info.dots ? 10 : 6);
+  if (info.nv >= 192) { const y = staffTop + (up ? 1 : 3) * S + dy; return { x0, x1, y0: y, y1: y + 4.5 }; }
+  if (info.nv >= 96) { const y = staffTop + (up ? 2 : 4) * S + dy; return { x0, x1, y0: y - 4.5, y1: y }; }
+  if (info.nv >= 48) return { x0, x1, y0: yc - 11, y1: yc + 11 };
+  const n = info.nv >= 24 ? 1 : info.nv >= 12 ? 2 : 3;
+  return { x0, x1, y0: yc - 7.5, y1: yc + 9 + (n - 1) * 5 };
+}
+/* 2つの声部があるとき、休符が相手の声部の符頭と重なるなら、半スペースずつ外側(2声は下、1声は上)へずらす。
+ * ずらし幅は五線のすぐ外までにとどめる(PDF取り込みの自己テストで休符として読めるように) */
+function restShift(x, staffTop, voice, e, boxes) {
+  if (!boxes.length) return 0;
+  const S = LAYOUT.S, dir = voice === "up" ? -1 : 1, big = durInfo(e.d, e.tup).nv >= 96;   // 全休符・2分休符は線に付けたいので1スペースずつ
+  const step = big ? S : S / 2, maxSteps = big ? 1 : voice === "up" ? 2 : 3;
+  const hits = dy => { const b = restBox(x, staffTop, voice, e, dy); return boxes.some(o => o.x0 < b.x1 && o.x1 > b.x0 && o.y0 - 2 < b.y1 && o.y1 + 2 > b.y0); };
+  for (let k = 0; k <= maxSteps; k++) if (!hits(dir * k * step)) return dir * k * step;
+  return dir * maxSteps * step;
+}
+
+function restSvg(x, staffTop, voice, e, dy) {
   const S = LAYOUT.S, info = durInfo(e.d, e.tup), up = voice === "up";
+  dy = dy || 0; staffTop += dy;                                  // ずらしは全体を平行移動するだけ
   const yc = staffTop + (up ? 1.4 : 2.9) * S; let s = "";
   const k = (a, b) => `<path d="${a}" stroke="#000" stroke-width="${b}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
   if (info.nv >= 192) {
@@ -1097,11 +1179,11 @@ function measureNotesSvg(it, out) {
     const cx = it.xStart + it.tw / 2, y = it.staffTop + S;
     return s + `<rect x="${f(cx - 6)}" y="${f(y)}" width="12" height="4.5" fill="#000"/>`;
   }
+  // 1) 両方の声部について、音符の位置・符幹の端・連桁を先に計算する(休符を相手の声部の音符と重ねないため)
+  const V = {};
   for (const voice of ["up", "down"]) {
     if (m[voice].length === 0) continue;                       // 空の声部は休符を出さない
     const dirUp = voice === "up", ev = fillRests(m[voice], it.ticks, it.beat);
-    const stemX = e => xOf(e.t) + (dirUp ? 1 : -1) * (e.hw - 0.6);
-    // 各音符の頭の位置と符幹の端(先に計算)
     for (const e of ev) {
       if (e.rest) continue;
       const ys = e.i.map(k => it.staffTop + INSTRUMENTS[k].h * S / 2);
@@ -1109,21 +1191,42 @@ function measureNotesSvg(it, out) {
       e.hw = Math.max(...e.i.map(k => headHalfWidth(INSTRUMENTS[k])));
       e.info = durInfo(e.d, e.tup);
       e.end = dirUp ? e.top - L.STEM_LEN : e.bot + L.STEM_LEN;
+      e.dx = chordHeadOffsets(e.i, dirUp);                      // 2度の音は符幹の反対側へ
+      const dxs = Object.values(e.dx);
+      e.left = e.hw - Math.min(0, ...dxs); e.right = e.hw + Math.max(0, ...dxs);   // 符頭の左右の端(xからの距離)
     }
     const groups = beamGroups(ev, it.beat, it.ticks), inBeam = new Set();
     groups.forEach(g => {
       const end = dirUp ? Math.min(...g.map(e => e.end)) : Math.max(...g.map(e => e.end));
       g.forEach(e => { e.end = end; inBeam.add(e); });
     });
+    V[voice] = { dirUp, ev, groups, inBeam };
+  }
+  // 相手の声部の符頭(とゴーストの括弧)の箱。休符をここに重ねない
+  const boxesOf = voice => !V[voice] ? [] : V[voice].ev.filter(e => !e.rest).map(e => ({ x0: xOf(e.t) - e.left - (e.gh ? 8 : 0), x1: xOf(e.t) + e.right + (e.gh ? 8 : 0), y0: e.top - L.OVAL_RY - (e.gh ? 6 : 0), y1: e.bot + L.OVAL_RY + (e.gh ? 6 : 0) }));
+
+  // 2) 描く
+  const upRests = [];                                           // 1声の休符(2声の休符と上下に重ならないように)
+  for (const voice of ["up", "down"]) {
+    if (!V[voice]) continue;
+    const { dirUp, ev, groups, inBeam } = V[voice];
+    const stemX = e => xOf(e.t) + (dirUp ? 1 : -1) * (e.hw - 0.6);
+    const others = boxesOf(dirUp ? "down" : "up").concat(dirUp ? [] : upRests);
     for (const e of ev) {
       const x = xOf(e.t);
-      if (e.rest) { s += restSvg(x, it.staffTop, voice, e); continue; }
-      e.i.forEach(k => {                                       // 補助線(クラッシュなど五線の上の音)
-        const h = INSTRUMENTS[k].h;
-        if (h <= -2 && h % 2 === 0) for (let q = -2; q >= h; q -= 2) {
-          const yy = it.staffTop + q * S / 2;
-          s += `<line x1="${f(x - 8)}" y1="${f(yy)}" x2="${f(x + 8)}" y2="${f(yy)}" stroke="#000" stroke-width="1.1"/>`;
-        }
+      if (e.rest) {
+        const dy = restShift(x, it.staffTop, voice, e, others);
+        if (dirUp && V.down) upRests.push(restBox(x, it.staffTop, voice, e, dy));
+        s += restSvg(x, it.staffTop, voice, e, dy); continue;
+      }
+      const ledger = {};                                        // 補助線(クラッシュなど五線の上の音)。ずらした符頭も覆う
+      e.i.forEach(k => {
+        const h = INSTRUMENTS[k].h, dx = e.dx[k];
+        for (let q = -2; q >= h; q -= 2) { const r = ledger[q] || (ledger[q] = [dx, dx]); r[0] = Math.min(r[0], dx); r[1] = Math.max(r[1], dx); }
+      });
+      Object.keys(ledger).forEach(q => {
+        const yy = it.staffTop + q * S / 2, r = ledger[q];
+        s += `<line x1="${f(x + r[0] - 8)}" y1="${f(yy)}" x2="${f(x + r[1] + 8)}" y2="${f(yy)}" stroke="#000" stroke-width="1.1"/>`;
       });
       if (e.info.nv < 192) {                                    // 符幹
         const sx = stemX(e), y0 = dirUp ? e.bot : e.top;
@@ -1131,22 +1234,22 @@ function measureNotesSvg(it, out) {
         if (e.info.flags > 0 && !inBeam.has(e)) s += flagSvg(sx, e.end, dirUp, e.info.flags);
       }
       e.i.forEach(k => {
-        const inst = INSTRUMENTS[k], cy = it.staffTop + inst.h * S / 2;
-        s += headSvg(x, cy, inst, e.info);
-        out.heads.push({ m: it.idx, voice, t: e.t, inst: k, x, y: cy });
-        if (e.info.dots) s += `<circle cx="${f(x + e.hw + (e.gh ? 12 : 5))}" cy="${f(inst.h % 2 === 0 ? cy - S / 2 : cy)}" r="1.5" fill="#000"/>`;
+        const inst = INSTRUMENTS[k], cy = it.staffTop + inst.h * S / 2, hx = x + e.dx[k];
+        s += headSvg(hx, cy, inst, e.info);
+        out.heads.push({ m: it.idx, voice, t: e.t, inst: k, x: hx, y: cy });
+        if (e.info.dots) s += `<circle cx="${f(x + e.right + (e.gh ? 12 : 5))}" cy="${f(inst.h % 2 === 0 ? cy - S / 2 : cy)}" r="1.5" fill="#000"/>`;
       });
       if (e.fl || e.dr) {                                       // 装飾音(フラム/ドラッグ): 小さな音符を本体の左に(斜線つき)
         const k0 = e.i.filter(k => INSTRUMENTS[k].voice === voice && INSTRUMENTS[k].head !== "cross")[0] || e.i[0], hh = INSTRUMENTS[k0].h, gy = it.staffTop + hh * S / 2, n = e.dr ? 2 : 1;
         for (let j = 0; j < n; j++) {
-          const gx = x - e.hw - 9 - (n - 1 - j) * 8, gsx = gx + (dirUp ? 3.4 : -3.4), ge = dirUp ? gy - 17 : gy + 17;
+          const gx = x - e.left - 9 - (n - 1 - j) * 8, gsx = gx + (dirUp ? 3.4 : -3.4), ge = dirUp ? gy - 17 : gy + 17;
           s += `<ellipse cx="${f(gx)}" cy="${f(gy)}" rx="3.6" ry="2.6" transform="rotate(-20 ${f(gx)} ${f(gy)})" fill="#000"/>`
             + `<line x1="${f(gsx)}" y1="${f(gy)}" x2="${f(gsx)}" y2="${f(ge)}" stroke="#000" stroke-width="1"/>`
             + `<path d="M${f(gsx - 3)} ${f(dirUp ? ge + 6 : ge - 6)}L${f(gsx + 4)} ${f(dirUp ? ge - 1 : ge + 1)}" stroke="#000" stroke-width="1"/>`;
         }
       }
       if (e.gh) {                                               // ゴースト: 音符全体を括弧で囲む
-        const lx = x - e.hw - 3.5, rx = x + e.hw + 3.5, y0 = e.top - 6, y1 = e.bot + 6, ym = (y0 + y1) / 2;
+        const lx = x - e.left - 3.5, rx = x + e.right + 3.5, y0 = e.top - 6, y1 = e.bot + 6, ym = (y0 + y1) / 2;
         s += `<path d="M${f(lx)} ${f(y0)}Q${f(lx - 5)} ${f(ym)} ${f(lx)} ${f(y1)}M${f(rx)} ${f(y0)}Q${f(rx + 5)} ${f(ym)} ${f(rx)} ${f(y1)}" stroke="#000" stroke-width="1.2" fill="none"/>`;
       }
       if (e.bz && e.info.nv < 192) {                            // バズロール: 符幹をよこぎる「z」印
@@ -1172,12 +1275,23 @@ function measureNotesSvg(it, out) {
         }
       }
     });
-    tupletGroups(ev).forEach(g => {                             // 3連符の数字「3」
+    tupletGroups(ev).forEach(g => {                             // 3連符の数字「3」(連桁でまとまっていないときは括弧つき)
       const notes = g.filter(e => !e.rest); if (!notes.length) return;
-      const cx = (xOf(g[0].t) + xOf(g[g.length - 1].t)) / 2;
-      const pad = notes.some(e => e.acc) ? 12 : 0;
-      const y = dirUp ? Math.min(...notes.map(e => e.end)) - 6 - pad : Math.max(...notes.map(e => e.end)) + 15 + pad;
-      s += `<text x="${f(cx)}" y="${f(y)}" font-family="'Times New Roman',serif" font-style="italic" font-weight="bold" font-size="13" text-anchor="middle">3</text>`;
+      const pad = notes.some(e => e.acc) ? 12 : 0, serif = "'Times New Roman',serif";
+      const beamed = g.every(e => !e.rest && inBeam.has(e)) && groups.some(b => g.every(e => b.includes(e)));
+      if (beamed) {
+        const cx = (xOf(g[0].t) + xOf(g[g.length - 1].t)) / 2;
+        const y = dirUp ? Math.min(...notes.map(e => e.end)) - 6 - pad : Math.max(...notes.map(e => e.end)) + 15 + pad;
+        s += `<text x="${f(cx)}" y="${f(y)}" font-family="${serif}" font-style="italic" font-weight="bold" font-size="13" text-anchor="middle">3</text>`;
+        return;
+      }
+      // 4分3連や休符まじりの3連: 角括弧 ⌐ 3 ¬ で範囲を示す(ふつうの譜面と同じ)
+      const last = g[g.length - 1], x1 = xOf(g[0].t) - 6, x2 = xOf(last.t) + (last.rest ? 6 : (last.right || L.OVAL_RX) + 1), cx = (x1 + x2) / 2;
+      const ends = notes.map(e => e.info.nv < 192 ? e.end : (dirUp ? e.top - 6 : e.bot + 6));
+      const y = dirUp ? Math.min(...ends, it.staffTop - 4) - 9 - pad : Math.max(...ends, it.staffTop + 4 * S + 4) + 9 + pad;
+      const hk = dirUp ? 5 : -5, gap = 7;
+      s += `<path d="M${f(x1)} ${f(y + hk)}L${f(x1)} ${f(y)}L${f(cx - gap)} ${f(y)}M${f(cx + gap)} ${f(y)}L${f(x2)} ${f(y)}L${f(x2)} ${f(y + hk)}" stroke="#000" stroke-width="1.1" fill="none"/>`
+        + `<text x="${f(cx)}" y="${f(y + 4.5)}" font-family="${serif}" font-style="italic" font-weight="bold" font-size="13" text-anchor="middle">3</text>`;
     });
   }
   return s;
