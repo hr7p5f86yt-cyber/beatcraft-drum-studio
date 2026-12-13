@@ -189,6 +189,13 @@ function decomposeGap(t, gap, beat) {
 /* events: fillRests の出力。拍の中で連続する旗付き音符を連桁でつなぐ。戻り値: [[event,...], ...] */
 function beamGroups(events, beat, ticks) {
   const wide = ticks && ticks % 96 === 0 && beat === 48;                 // 4/4・2/4: 8分音符は2拍ぶんまとめて連桁にする(ふつうの譜面の書き方)
+  // ただし、その2拍の中に16分音符や3連符が混じるときは、拍ごとに分ける(16分が入ると2拍をまたぐ連桁は読みにくい)
+  const plainHalf = {};
+  if (wide) for (const e of events) {
+    if (e.rest) continue;
+    const h = Math.floor(e.t / 96), plain = e.d === 24 && !e.tup;
+    plainHalf[h] = (plainHalf[h] === undefined ? true : plainHalf[h]) && plain;
+  }
   const groups = []; let cur = [];
   const flush = () => { if (cur.length >= 2) groups.push(cur); cur = []; };
   for (const e of events) {
@@ -198,7 +205,7 @@ function beamGroups(events, beat, ticks) {
       const last = cur[cur.length - 1];
       const adjacent = last.t + last.d === e.t;
       const sameBeat = Math.floor(last.t / beat) === Math.floor(e.t / beat);
-      const sameHalf = wide && last.d >= 24 && e.d >= 24 && !last.tup && !e.tup && Math.floor(last.t / 96) === Math.floor(e.t / 96);
+      const sameHalf = wide && last.d >= 24 && e.d >= 24 && !last.tup && !e.tup && Math.floor(last.t / 96) === Math.floor(e.t / 96) && plainHalf[Math.floor(e.t / 96)] !== false;
       const connect = e.bm === "break" ? false : e.bm === "join" ? true : (sameBeat || sameHalf);     // 手動指定が優先
       if (!adjacent || !connect) flush();
     }
@@ -208,12 +215,30 @@ function beamGroups(events, beat, ticks) {
   return groups;
 }
 
-/* 3連符を3つずつの組にする(数字「3」の表示用) */
+/* 3連符を組にする(数字「3」の表示用)。
+ * 個数(3つ)ではなく長さで区切る: 8分3連(16)は1拍(48)、4分3連(32)は2拍(96)、16分3連(8)は半拍(24)で1組。
+ * 4分3連+8分3連(32+16)のように音価が混ざっても、1組の「3」になる。 */
 function tupletGroups(events) {
-  const groups = []; let cur = [];
-  for (const e of events) {
-    if (e.tup) { cur.push(e); if (cur.length === 3) { groups.push(cur); cur = []; } }
-    else { if (cur.length) groups.push(cur); cur = []; }
+  const groups = []; let cur = [], start = 0, unit = 0;
+  const unitOf = d => d >= 32 ? 96 : d >= 16 ? 48 : 24;
+  // 組の長さ: 最初の音から続く3連符の区切りがぴったり合う長さ。1拍(48)を優先し、16分3連で始まるときは半拍(24)を優先。
+  // (4分3連+8分3連の「スイング」は1拍ずつ、4分3連が3つなら2拍で1組)
+  const unitFrom = k => {
+    for (const u of events[k].d <= 8 ? [24, 48, 96] : [48, 24, 96]) {
+      if (u < events[k].d) continue;
+      let end = events[k].t;
+      for (let j = k; j < events.length && events[j].tup && events[j].t === end; j++) { end += events[j].d; if (end - events[k].t >= u) break; }
+      if (end - events[k].t === u) return u;
+    }
+    return unitOf(events[k].d);
+  };
+  for (let k = 0; k < events.length; k++) {
+    const e = events[k];
+    if (!e.tup) { if (cur.length) groups.push(cur); cur = []; continue; }
+    if (!cur.length) { start = e.t; unit = unitFrom(k); }
+    else if (e.t + e.d - start > unit) unit = [24, 48, 96].find(u => u >= e.t + e.d - start) || 96;   // 後から長い音が来たら組を広げる
+    cur.push(e);
+    if (e.t + e.d - start >= unit) { groups.push(cur); cur = []; }
   }
   if (cur.length) groups.push(cur);
   return groups;
