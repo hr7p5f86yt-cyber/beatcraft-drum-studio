@@ -139,14 +139,19 @@ function restBox(x, staffTop, voice, e, dy) {
   const n = info.nv >= 24 ? 1 : info.nv >= 12 ? 2 : 3;
   return { x0, x1, y0: yc - 7.5, y1: yc + 9 + (n - 1) * 5 };
 }
-/* 2つの声部があるとき、休符が相手の声部の符頭と重なるなら、半スペースずつ外側(2声は下、1声は上)へずらす。
- * ずらし幅は五線のすぐ外までにとどめる(PDF取り込みの自己テストで休符として読めるように) */
+/* 2つの声部があるとき、休符が相手の声部の符頭と重なるなら、1/4スペースずつ外側(2声は下、1声は上)へずらす(全休符・2分休符は1スペースずつ)。
+ * ずらし幅は五線のすぐ外までにとどめる(PDF取り込みの自己テストで休符として読めるように)。
+ * 休符の線は丸い端で箱より約1.2px外まで描かれるので、符頭との間は箱で REST_GAP とり、見た目で約2pxのすき間を残す。
+ * 2声の4分休符は、1.5スペース下げてもまだ当たるとき(フロアタムの下など)、最後に1.6スペースまで下げる
+ * (休符の中心が最下線+0.6スペースまでなら、PDF取り込みで休符として読める) */
+const REST_GAP = 3.5;
 function restShift(x, staffTop, voice, e, boxes) {
   if (!boxes.length) return 0;
   const S = LAYOUT.S, dir = voice === "up" ? -1 : 1, big = durInfo(e.d, e.tup).nv >= 96;   // 全休符・2分休符は線に付けたいので1スペースずつ
-  const step = big ? S : S / 2, maxSteps = big ? 1 : voice === "up" ? 2 : 3;
-  const hits = dy => { const b = restBox(x, staffTop, voice, e, dy); return boxes.some(o => o.x0 < b.x1 && o.x1 > b.x0 && o.y0 - 2 < b.y1 && o.y1 + 2 > b.y0); };
+  const step = big ? S : S / 4, maxSteps = big ? 1 : voice === "up" ? 4 : 6;      // 4分休符などは 1/4 スペースずつ(必要な分だけ下げる)
+  const hits = dy => { const b = restBox(x, staffTop, voice, e, dy); return boxes.some(o => o.x0 < b.x1 && o.x1 > b.x0 && o.y0 - REST_GAP < b.y1 && o.y1 + REST_GAP > b.y0); };
   for (let k = 0; k <= maxSteps; k++) if (!hits(dir * k * step)) return dir * k * step;
+  if (voice !== "up" && durInfo(e.d, e.tup).nv === 48) return 1.6 * S;
   return dir * maxSteps * step;
 }
 
