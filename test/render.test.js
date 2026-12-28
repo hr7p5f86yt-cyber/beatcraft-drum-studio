@@ -26,7 +26,15 @@ R(`var m2 = newMeasure("4/4"); [0, 24, 48, 72, 96, 120, 144, 168].forEach(t => t
 ok(R(`(() => { const top = 100, sn = top + INSTRUMENTS.snare.h * LAYOUT.S / 2;
   const boxes = [{ x0: 194, x1: 206, y0: sn - 4, y1: sn + 4 }];
   const e = { t: 48, d: 48, tup: false }, dy = restShift(200, top, "down", e, boxes), b = restBox(200, top, "down", e, dy);
-  return dy > 0 && b.y0 >= sn + 4 && b.y1 <= top + 5 * LAYOUT.S; })()`), "スネアの下の4分休符は、スネアにかからない所まで下がる(五線から離れすぎない)");
+  return dy > 0 && b.y0 >= sn + 4 + REST_GAP && (b.y0 + b.y1) / 2 <= top + 4.6 * LAYOUT.S; })()`), "スネアの下の4分休符は、スネアとすき間があく所まで下がる(中心は最下線+0.6スペース以内)");
+ok(R(`(() => { const top = 100, lt = top + INSTRUMENTS.low_tom.h * LAYOUT.S / 2;
+  const boxes = [{ x0: 194, x1: 206, y0: lt - LAYOUT.OVAL_RY, y1: lt + LAYOUT.OVAL_RY }];
+  const e = { t: 48, d: 48, tup: false }, dy = restShift(200, top, "down", e, boxes), b = restBox(200, top, "down", e, dy);
+  return b.y0 - 1.2 >= lt + LAYOUT.OVAL_RY + 1.5 && (b.y0 + b.y1) / 2 <= top + 4.6 * LAYOUT.S; })()`), "フロアタムの下の4分休符も、見た目で符頭に接しない(中心は最下線+0.6スペース以内)");
+ok(R(`(() => { const top = 100, sn = top + INSTRUMENTS.snare.h * LAYOUT.S / 2;
+  const boxes = [{ x0: 194, x1: 206, y0: sn - LAYOUT.OVAL_RY, y1: sn + LAYOUT.OVAL_RY }];
+  const e = { t: 24, d: 24, tup: false }, dy = restShift(200, top, "down", e, boxes), b = restBox(200, top, "down", e, dy);
+  return b.y0 >= sn + LAYOUT.OVAL_RY + REST_GAP && (b.y0 + b.y1) / 2 <= top + 4.6 * LAYOUT.S; })()`), "スネアの下の8分休符も、すき間をあけて五線の近くに置く");
 ok(R(`restShift(200, 100, "down", { t: 0, d: 24, tup: false }, [{ x0: 300, x1: 310, y0: 100, y1: 140 }]) === 0`), "離れた所の音符には反応しない");
 ok(R(`restShift(200, 100, "down", { t: 0, d: 24, tup: false }, []) === 0`), "1つの声部だけなら休符は動かさない");
 
